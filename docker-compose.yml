@@ -1,0 +1,82 @@
+# =====================================================================
+#  BDS Project Assignment 1 - local environment (PostgreSQL 17 + pgAudit + pgAdmin 4)
+#
+#  Start : docker compose up -d --build  (first start builds the PostgreSQL image)
+#  Stop  : docker compose down          (data are kept in Docker volumes)
+#  Reset : docker compose down -v       (deletes the database completely)
+#
+#  pgAdmin : http://localhost:5050      (no login; server "FitHub PostgreSQL 17"
+#                                        is pre-registered, password: postgres)
+#  psql    : docker exec -it bds-postgres psql -U postgres
+#  From the host (DBeaver, IntelliJ ...): localhost:5433, user postgres / postgres
+#
+#  The project folder is mounted read-only as /project in both containers,
+#  so the scripts can be executed directly, e.g.
+#    docker exec -it bds-postgres psql -U postgres -d fitness_centre -f /project/ddl_postgresql.sql
+#  and opened in pgAdmin via File > Open (folder /project).
+#
+#  The scripts are NOT executed automatically - their execution is part of
+#  the screenshots and video recordings.
+# =====================================================================
+
+# unique project name - must not collide with older projects in other folders
+name: fithub-bds
+
+services:
+  postgres:
+    # postgres:17 + the pgAudit package (docker/postgres/Dockerfile)
+    build: ./docker/postgres
+    image: fithub-bds-postgres:17
+    container_name: bds-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      # REQ 31: data directory on a dedicated volume configured via PGDATA
+      PGDATA: /data/postgres/pgdata
+      TZ: Europe/Prague
+      PGTZ: Europe/Prague
+    # create the (empty, postgres-owned) directory for the tablespace of
+    # REQ 31 and then start the standard image entrypoint
+    entrypoint:
+      - bash
+      - -c
+      - mkdir -p /data/pg_tablespaces/archive
+        && chown -R postgres:postgres /data/pg_tablespaces
+        && exec docker-entrypoint.sh postgres
+    ports:
+      - "5433:5432"        # 5433 on the host - does not collide with the seminar container
+    volumes:
+      - pg_data:/data/postgres
+      - pg_tablespaces:/data/pg_tablespaces
+      - ./:/project:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  pgadmin:
+    image: dpage/pgadmin4:8
+    container_name: bds-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@fithub.cz      # pgAdmin rejects special domains such as .local
+      PGADMIN_DEFAULT_PASSWORD: admin
+      # desktop mode: no pgAdmin login, File > Open can browse /project
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    ports:
+      - "5050:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+      - ./docker/pgadmin-servers.json:/pgadmin4/servers.json:ro
+      - ./:/project:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pg_data:
+  pg_tablespaces:
+  pgadmin_data:
